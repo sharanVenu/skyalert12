@@ -24,6 +24,17 @@ async function getJSON(url, ms) {                                 // GET with a 
 
 export const getFires = () => getJSON('/api/fires', 90000)
 export const getModelStatus = () => getJSON('/api/model-status', 20000).catch(() => ({ ready: false }))
+export const getFireDetectionStatus = () => getJSON('/api/fire-detection/status', 20000).catch(() => ({ ready: false, note: 'Could not check fire detector status.' }))
+export async function runFireDetection(file) {
+  const body = new FormData()
+  body.append('file', file)
+  const response = await fetch('/api/fire-detection', { method: 'POST', body })
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({}))
+    throw new Error(error.detail || ('Fire detector request failed: ' + response.status))
+  }
+  return response.json()
+}
 
 const ctxCache = new Map(), fcCache = new Map()                   // one request per ~1 km spot, shared by everything that asks
 const spot = (lat, lon) => `${lat.toFixed(2)},${lon.toFixed(2)}`
