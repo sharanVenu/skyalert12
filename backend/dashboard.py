@@ -3,11 +3,11 @@ import threading
 import time
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from backend import flood_detection, flood_live, spread_forecast
+from backend import fire_detection, flood_detection, flood_live, spread_forecast
 from backend.fire_context import get_fire_context
 from main import CONFIDENCE_LABELS, DAY_RANGE, FIRMS_SOURCES, REGION_NAME, US_BOUNDS, fetch_fires
 
@@ -87,6 +87,27 @@ def fire_context(lat: float = Query(ge=-90, le=90), lon: float = Query(ge=-180, 
     """Place name, weather and fire-weather risk for one spot, for the fire list and weather panel."""
     return get_fire_context(lat, lon)
 
+
+
+
+# OUR API: /api/fire-detection/status. Whether the Landsat-8 U-Net weights are installed.
+@app.get("/api/fire-detection/status")
+def fire_detector_status():
+    return fire_detection.model_status()
+
+
+# OUR API: /api/fire-detection. Run the fire U-Net on one prepared Landsat-8 GeoTIFF patch.
+@app.post("/api/fire-detection")
+async def fire_detector_upload(file: UploadFile = File(...)):
+    contents = await file.read(100 * 1024 * 1024 + 1)
+    if len(contents) > 100 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="TIFF uploads must be 100 MB or smaller.")
+    try:
+        return fire_detection.predict_tiff(contents, file.filename)
+    except fire_detection.ModelNotReady as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+    except fire_detection.InvalidSatelliteImage as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
 
 # OUR API: /api/model-status. Whether the spread model can run (models/spread_v2, committed to the repo)
 @app.get("/api/model-status")
