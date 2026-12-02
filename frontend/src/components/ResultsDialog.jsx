@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { MODEL, STATS, detectorTotals, scene } from '../lib/model.js'
 import { SPREAD_EXAMPLES, longDay } from '../lib/spreadExamples.js'
 import { nf, pc0 } from '../lib/format.js'
-import { getFloodDetection } from '../lib/api.js'
+import { getFireDetectionStatus, getFloodDetection, runFireDetection } from '../lib/api.js'
 import { ExImgs } from './MapView.jsx'
 import { FireIcon, XMark } from './icons.jsx'
 
@@ -12,12 +12,50 @@ const UINT16 = 65535
 
 const Head = ({ eye, title, children }) => <header className="ds-hd"><div><p className="ds-eye">{eye}</p><h2 id="ds-title">{title}</h2><p className="ds-sub">{children}</p></div></header>
 const Tile = ({ l, v, s }) => <div className="tile"><span className="tile-l">{l}</span><span className="tile-v">{v}</span><span className="tile-s">{s}</span></div>
-const NextStep = () => <p className="ds-note">These are past fires where the correct answer is known. The detector isn't running on live satellite images yet; the spread model is (see Tomorrow's risk).</p>
+const NextStep = () => <p className="ds-note">The examples below are historical tests with known answers. The upload tool can run the detector on a prepared Landsat-8 image when the trained weights are installed; it does not automatically scan live satellite imagery. The spread model is separate (see Tomorrow's risk).</p>
 
 function Detector() {
   const R = MODEL.detector.rows, { L, M, F } = detectorTotals()
+  const [detectorStatus, setDetectorStatus] = useState(null)
+  const [selectedFile, setSelectedFile] = useState(null)
+  const [running, setRunning] = useState(false)
+  const [prediction, setPrediction] = useState(null)
+  const [predictionError, setPredictionError] = useState('')
+  useEffect(() => {
+    let active = true
+    getFireDetectionStatus().then((status) => { if (active) setDetectorStatus(status) })
+    return () => { active = false }
+  }, [])
+  const runDetection = async () => {
+    if (!selectedFile) return
+    setRunning(true)
+    setPrediction(null)
+    setPredictionError('')
+    try {
+      setPrediction(await runFireDetection(selectedFile))
+    } catch (error) {
+      setPredictionError(error.message || 'The fire detector could not process this image.')
+    } finally {
+      setRunning(false)
+    }
+  }
   return <>
     <Head eye="Model results · Fire detector" title="Finding fire burning today">Landsat-8 satellite tiles over Sequoia National Forest, CA, on Aug 27, 2020. Each tile covers 7.7 × 7.7 km at 30 m per pixel.</Head>
+    <section className="cs" aria-labelledby="fire-upload-title">
+      <div className="cs-hd"><h3 id="fire-upload-title">Run the detector on a Landsat-8 image</h3></div>
+      <p className="cs-tk">Upload one prepared 256 × 256 pixel, 10-band Landsat-8 TIFF. The model uses bands 7, 6 and 2. NASA FIRMS point detections are not a valid input for this model.</p>
+      <p className="ds-note" role="status">{detectorStatus ? (detectorStatus.ready ? 'Trained weights are installed. The detector is ready for an image.' : detectorStatus.note || 'The trained weights are not installed on this server yet.') : 'Checking whether the trained model weights are installed…'}</p>
+      <input type="file" accept=".tif,.tiff,image/tiff" aria-label="Prepared Landsat-8 TIFF image" onChange={(event) => { setSelectedFile(event.target.files?.[0] || null); setPrediction(null); setPredictionError('') }} />
+      <button type="button" className="dsb" disabled={!detectorStatus?.ready || !selectedFile || running} onClick={runDetection}>{running ? 'Running detector…' : 'Run fire detector'}</button>
+      {predictionError && <p className="ds-note" role="alert">{predictionError}</p>}
+      {prediction && <div className="ds-note" aria-live="polite">
+        <b>Detection result · {prediction.image}</b>
+        <p>{nf(prediction.fire_pixels)} predicted fire pixels · {prediction.fire_area_hectares} hectares</p>
+        <p>{prediction.mean_fire_probability == null ? 'No pixels passed the threshold.' : 'Mean probability in flagged pixels: ' + Math.round(prediction.mean_fire_probability * 100) + '%'}</p>
+        <p>{prediction.acquisition_date ? 'Image date: ' + prediction.acquisition_date : 'Image acquisition date not identified from the filename.'}</p>
+        <p>{prediction.warning}</p>
+      </div>}
+    </section>
     <div className="tiles t3">
       <Tile l="Real fire found" v={pc0(F, L)} s={`${nf(F)} of ${nf(L)} fire pixels in these tiles`} />
       <Tile l="Alerts that were real" v={pc0(F, M)} s={`${nf(F)} of ${nf(M)} pixels it flagged`} />
